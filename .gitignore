@@ -18,6 +18,7 @@ vector_os_nano/hardware/sim/mjcf/go2/scene_flat.xml
 vector_os_nano/hardware/sim/mjcf/go2/scene_room.xml
 venv/
 *.log
+*.orig
 .mypy_cache/
 .ruff_cache/
 *.urdf.bak

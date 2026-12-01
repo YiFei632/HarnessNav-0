@@ -61,6 +61,14 @@ class OneRINGClient:
     endpoint: str = "http://127.0.0.1:7801"
     timeout_s: float = 60.0
 
+    def __post_init__(self) -> None:
+        # When several local model servers are available, pin each evaluator
+        # worker to one endpoint for the lifetime of its policy instance.
+        raw = os.environ.get("ONERING_URLS", "")
+        endpoints = [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
+        if endpoints:
+            self.endpoint = endpoints[os.getpid() % len(endpoints)]
+
     @classmethod
     def from_config(cls, config: dict[str, Any]) -> "OneRINGClient":
         return cls(

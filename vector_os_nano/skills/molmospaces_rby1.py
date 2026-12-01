@@ -80,6 +80,14 @@ def _bridge_for_context(context: SkillContext) -> tuple[MolmoSpacesRBY1Bridge, d
         int(endpoint_config["port"]),
         float(endpoint_config["timeout_s"]),
     )
+    transport = str(config.get("transport", os.environ.get("MOLMOSPACES_RBY1_TRANSPORT", "tcp"))).lower()
+    if transport == "ros2":
+        from vector_os_nano.integrations.molmospaces.ros2_interaction import ROS2MolmoSpacesInteractionClient
+        bridge = _BRIDGE_CACHE.get(key)
+        if bridge is None:
+            bridge = ROS2MolmoSpacesInteractionClient(timeout_s=key[2])  # type: ignore[assignment]
+            _BRIDGE_CACHE[key] = bridge  # type: ignore[assignment]
+        return bridge, config  # type: ignore[return-value]
     bridge = _BRIDGE_CACHE.get(key)
     if bridge is None:
         bridge = MolmoSpacesRBY1Bridge(
@@ -209,6 +217,93 @@ class RBY1SyncSceneSkill:
             )
         except (MolmoSpacesRBY1Error, TimeoutError, OSError) as exc:
             return _bridge_error(exc)
+
+
+@skill(
+    aliases=["scan interactions", "list doors", "list drawers", "扫描交互", "扫描门和抽屉"],
+    direct=False,
+)
+class RBY1ScanInteractionsSkill:
+    name = "rby1_scan_interactions"
+    description = "List all simulator doors, containers, and controllable hinge/slide joints."
+    parameters: dict[str, Any] = {}
+    preconditions: list[str] = ["MolmoSpaces RBY1 bridge server is running"]
+    postconditions: list[str] = ["Interactive articulation catalog is available"]
+    effects: dict[str, Any] = {"interactions": "scanned"}
+    failure_modes: list[str] = ["interaction_scan_empty", "molmospaces_rby1_bridge_error"]
+
+    def execute(self, params: dict, context: SkillContext) -> SkillResult:
+        del params
+        try:
+            bridge, config = _bridge_for_context(context)
+            result = bridge.execute(
+                "scan interactions",
+                context={**_runtime_context(config), "structured_action": "scan_interactions"},
+                mode="structured", timeout_s=config["endpoint"]["timeout_s"],
+            )
+            objects = result.get("objects", []) if isinstance(result, dict) else []
+            if not objects:
+                return SkillResult(False, result_data={"objects": []},
+                                   error_message="No interactive objects returned",
+                                   diagnosis_code="interaction_scan_empty")
+            return SkillResult(True, result_data={"objects": objects})
+        except (MolmoSpacesRBY1Error, TimeoutError, OSError) as exc:
+            return _bridge_error(exc)
+
+
+def _interaction_command(context: SkillContext, *, action: str,
+                          params: dict[str, Any]) -> SkillResult:
+    try:
+        bridge, config = _bridge_for_context(context)
+        payload = {**_runtime_context(config), "structured_action": action, **params}
+        result = bridge.execute("execute simulator interaction", context=payload,
+                                mode="structured", timeout_s=config["endpoint"]["timeout_s"])
+        if not bool(result.get("success", False)):
+            return SkillResult(False, result_data=result,
+                               error_message=str(result.get("error", "interaction failed")),
+                               diagnosis_code="interaction_failed")
+        return SkillResult(True, result_data=result)
+    except (MolmoSpacesRBY1Error, TimeoutError, OSError) as exc:
+        return _bridge_error(exc)
+
+
+@skill(aliases=["open door", "open the door", "开门", "打开门"], direct=False)
+class RBY1OpenDoorSkill:
+    name = "rby1_open_door"
+    description = "Open or partially open one simulator door hinge."
+    parameters = {"object_name": {"type": "string"}, "open_fraction": {"type": "number", "default": 1.0}}
+    preconditions = ["The requested object is a scanned simulator door"]
+    postconditions = ["The door joint reaches the requested open fraction"]
+    effects = {"interaction": "door_open"}
+    failure_modes = ["missing_object", "interaction_failed", "molmospaces_rby1_bridge_error"]
+
+    def execute(self, params: dict, context: SkillContext) -> SkillResult:
+        name = str(params.get("object_name") or params.get("door_name") or "").strip()
+        if not name:
+            return SkillResult(False, error_message="Missing door object_name", diagnosis_code="missing_object")
+        return _interaction_command(context, action="open_door", params={
+            "object_name": name, "open_fraction": float(params.get("open_fraction", 1.0)),
+        })
+
+
+@skill(aliases=["open drawer", "close drawer", "open cabinet", "拉抽屉", "打开柜门", "关闭抽屉"], direct=False)
+class RBY1SetJointOpenFractionSkill:
+    name = "rby1_set_joint_open_fraction"
+    description = "Set exactly one simulator hinge or slider to a normalized open fraction."
+    parameters = {"object_name": {"type": "string"}, "joint_index": {"type": "integer"}, "open_fraction": {"type": "number"}}
+    preconditions = ["The requested object and local joint are in the interaction catalog"]
+    postconditions = ["The selected joint reaches the requested open fraction"]
+    effects = {"interaction": "joint_changed"}
+    failure_modes = ["missing_parameter", "interaction_failed", "molmospaces_rby1_bridge_error"]
+
+    def execute(self, params: dict, context: SkillContext) -> SkillResult:
+        name = str(params.get("object_name") or "").strip()
+        if not name or "joint_index" not in params or "open_fraction" not in params:
+            return SkillResult(False, error_message="object_name, joint_index and open_fraction are required", diagnosis_code="missing_parameter")
+        return _interaction_command(context, action="set_joint_open_fraction", params={
+            "object_name": name, "joint_index": int(params["joint_index"]),
+            "open_fraction": float(params["open_fraction"]),
+        })
 
 
 @skill(
@@ -419,6 +514,9 @@ __all__ = [
     "RBY1ObserveSkill",
     "RBY1PickObjectSkill",
     "RBY1PlaceObjectSkill",
+    "RBY1OpenDoorSkill",
+    "RBY1ScanInteractionsSkill",
+    "RBY1SetJointOpenFractionSkill",
     "RBY1SyncSceneSkill",
     "RBY1StopSkill",
 ]

@@ -346,6 +346,18 @@ class MolmoSpacesRBY1NavigationEmbodiment:
             if not callable(walk):
                 return {"success": False, "error": "RBY1 robot layer has no walk()"}
             name = str(action).strip().lower()
+            # OneRING's discrete actions represent a complete 0.20 m/turn
+            # target. If the ROS2 base exposes the waypoint channel, send that
+            # target directly; A* continues through execute_local_waypoint and
+            # the historical velocity integration path.
+            execute_waypoint = getattr(self.robot_base, "execute_waypoint", None)
+            if callable(execute_waypoint):
+                ok = bool(execute_waypoint(waypoint, timeout=30.0,
+                                           position_tolerance=0.05,
+                                           yaw_tolerance=math.radians(5.0),
+                                           reverse=name in {"move_back", "b"}))
+                return {"success": ok, "action": name, "waypoint": waypoint,
+                        "controller": "ros2_cmd_vel_waypoint"}
             if name in {"rotate_left", "l", "rotate_right", "r", "rotate_left_small", "ls", "rotate_right_small", "rs"}:
                 angle = float(control_options.get(
                     "small_turn_rad" if "small" in name or name in {"ls", "rs"} else "turn_rad",

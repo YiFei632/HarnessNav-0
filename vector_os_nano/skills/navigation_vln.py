@@ -178,9 +178,11 @@ class OneRINGNavigationSkill:
                 config=online,
                 timeout_s=float(config.get("timeout_s", 300.0)),
             )
+            coordinator = context.services.get("interactive_navigation_coordinator")
             result = navigator.navigate(
                 target,
                 instruction=_onering_instruction(str(params.get("instruction") or target)),
+                interaction_handler=(coordinator.recover if coordinator is not None and callable(getattr(coordinator, "recover", None)) else None),
             )
         except Exception as exc:  # hardware/model boundaries report structured failures
             return SkillResult(

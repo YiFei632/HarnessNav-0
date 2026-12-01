@@ -8,6 +8,7 @@ from .bridge import MolmoSpacesRBY1Bridge
 from .client import MolmoSpacesRBY1Client, MolmoSpacesRBY1Error
 from .perception import MolmoSpacesRBY1Perception, sync_scene_to_context
 from .base import MolmoSpacesRBY1Base, ROS2RBY1Base
+from .ros2_interaction import ROS2MolmoSpacesInteractionClient
 
 __all__ = [
     "MolmoSpacesRBY1Bridge",
@@ -17,4 +18,5 @@ __all__ = [
     "sync_scene_to_context",
     "MolmoSpacesRBY1Base",
     "ROS2RBY1Base",
+    "ROS2MolmoSpacesInteractionClient",
 ]

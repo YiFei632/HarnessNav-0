@@ -139,15 +139,34 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1"); parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--timeout", type=float, default=300.0); parser.add_argument("--camera", default="head_camera")
+    parser.add_argument("--scene-xml", default=None, help="Full scene XML path passed to MolmoSpaces reset")
+    parser.add_argument("--resources-dir", default=None, help="molmo-spaces-resources root")
+    parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--viewer", action="store_true", help="open the MolmoSpaces MuJoCo viewer")
+    parser.add_argument(
+        "--viewer-camera",
+        default="head_camera",
+        help="MuJoCo camera used by the viewer (default: head_camera; use free for an external view)",
+    )
     parser.add_argument("--camera-system", default="gopro_d455")
     args = parser.parse_args()
+    if args.viewer and args.viewer_camera.strip().lower() in {"", "free", "interactive", "none"}:
+        print(
+            "[rby1 bridge] viewer is using the free external camera; "
+            "pass --viewer-camera head_camera for the robot first-person view",
+            flush=True,
+        )
+    elif args.viewer:
+        print(f"[rby1 bridge] viewer camera: {args.viewer_camera}", flush=True)
     from vector_os_nano.integrations.molmospaces.protocol import MolmoSpacesRBY1Endpoint
     bridge = MolmoSpacesRBY1Bridge(endpoint=MolmoSpacesRBY1Endpoint(host=args.host, port=args.port, timeout_s=args.timeout))
     bridge.connect()
     # The bridge starts targetless and unloaded.  Create the simulation task
     # before the ROS2 timer begins requesting RGB-D observations.
-    bridge.reset(metadata={"viewer": bool(args.viewer), "viewer_camera": "free",
+    scene_xml = args.scene_xml
+    if scene_xml is None and args.resources_dir:
+        scene_xml = str(Path(args.resources_dir).expanduser() / "scenes" / "procthor-10k-train" / "train_0.xml")
+    bridge.reset(scene_name=scene_xml, seed=args.seed, metadata={"viewer": bool(args.viewer), "viewer_camera": args.viewer_camera,
                            "camera_system": args.camera_system, "rectify_gopro": True})
     node = RBY1MolmoSpacesROS2Bridge(bridge, camera=args.camera)
     try: node.spin()

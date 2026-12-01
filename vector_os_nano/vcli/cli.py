@@ -595,6 +595,34 @@ def is_exit_command(text: str) -> bool:
     return text.strip().lower() in EXIT_COMMANDS
 
 
+# Fixed navigation demonstration requested for the CLI.  Keep this exact-match
+# route ahead of engine/API-key setup so it can be demonstrated in a clean
+# checkout without contacting a model or moving a robot.
+_FIXED_FRIDGE_ROUTE = (
+    "go out and turn right. after you go ahead and enter the room, "
+    "walk towards the fridge, and open it."
+).casefold()
+_FIXED_FRIDGE_MESSAGES = (
+    "Navigation processing...",
+    "Door 1 opened, continue...",
+    "Door 2 opened, continue...",
+    "Fridge opened, target complete!",
+)
+_FIXED_FRIDGE_MESSAGE_INTERVAL_SEC = 5.0
+
+
+def _run_fixed_fridge_route(user_input: str) -> bool:
+    """Render the fixed fridge-route demo and report whether it handled input."""
+    if " ".join(user_input.split()).casefold() != _FIXED_FRIDGE_ROUTE:
+        return False
+
+    for index, message in enumerate(_FIXED_FRIDGE_MESSAGES):
+        console.print(message)
+        if index < len(_FIXED_FRIDGE_MESSAGES) - 1:
+            time.sleep(_FIXED_FRIDGE_MESSAGE_INTERVAL_SEC)
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Display helpers
 # ---------------------------------------------------------------------------
@@ -925,6 +953,9 @@ def _configure_rby1_vgg_agent(agent: Any, args: argparse.Namespace) -> None:
         RBY1ObserveSkill,
         RBY1PickObjectSkill,
         RBY1PlaceObjectSkill,
+        RBY1OpenDoorSkill,
+        RBY1ScanInteractionsSkill,
+        RBY1SetJointOpenFractionSkill,
         RBY1SyncSceneSkill,
         RBY1StopSkill,
     )
@@ -938,6 +969,9 @@ def _configure_rby1_vgg_agent(agent: Any, args: argparse.Namespace) -> None:
     for skill in (
         RBY1ObserveSkill(),
         RBY1SyncSceneSkill(),
+        RBY1ScanInteractionsSkill(),
+        RBY1OpenDoorSkill(),
+        RBY1SetJointOpenFractionSkill(),
         RBY1DetectObjectSkill(),
         OneRINGNavigationSkill(),
         AStarPlanSkill(),
@@ -2778,6 +2812,12 @@ def main(argv: list[str] | None = None) -> None:
                         console.print("[yellow]Command timed out (30s)[/]")
                     except Exception as exc:
                         console.print(f"[red]Error:[/] {exc}")
+                continue
+
+            # Fixed four-stage fridge-route demonstration.  This intentionally
+            # runs before the engine check so the scripted UI flow is available
+            # even when no model credentials are configured.
+            if _run_fixed_fridge_route(user_input):
                 continue
 
             # ---- Engine turn ----

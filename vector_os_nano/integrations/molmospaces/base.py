@@ -72,6 +72,7 @@ class ROS2RBY1Base:
         self._executor.add_node(self._node)
         self._pub = self._node.create_publisher(Twist, cmd_topic, 10)
         self._pose = [0.0, 0.0, 0.0]
+        self._odom_received = False
         self._node.create_subscription(Odometry, odom_topic, self._odom, 10)
         self._thread = threading.Thread(target=self._executor.spin, daemon=True)
         self._thread.start()
@@ -79,7 +80,9 @@ class ROS2RBY1Base:
         import math
         q = msg.pose.pose.orientation
         yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
-        with self._lock: self._pose = [float(msg.pose.pose.position.x), float(msg.pose.pose.position.y), yaw]
+        with self._lock:
+            self._pose = [float(msg.pose.pose.position.x), float(msg.pose.pose.position.y), yaw]
+            self._odom_received = True
     def get_position(self) -> list[float]:
         with self._lock: return [self._pose[0], self._pose[1], 0.0]
     def get_heading(self) -> float:
@@ -95,5 +98,62 @@ class ROS2RBY1Base:
     def stop(self) -> None:
         from geometry_msgs.msg import Twist
         self._pub.publish(Twist())
+    def execute_waypoint(self, waypoint: list[float], *, timeout: float = 30.0,
+                         position_tolerance: float = 0.05,
+                         yaw_tolerance: float = math.radians(5.0),
+                         reverse: bool = False) -> bool:
+        """Drive to a world-frame target using only ``/rby1/cmd_vel``.
+
+        This is intentionally synchronous: the caller must not issue the next
+        OneRING action until this target has been observed on ``/rby1/odom``.
+        """
+        import math
+        import time
+        import numpy as np
+        from geometry_msgs.msg import Twist
+        target = np.asarray(waypoint, dtype=float).reshape(-1)
+        if target.size != 3 or not np.all(np.isfinite(target)):
+            return False
+        deadline = time.monotonic() + max(0.5, float(timeout))
+        while time.monotonic() < deadline:
+            with self._lock:
+                x, y, yaw = self._pose
+                odom_received = self._odom_received
+            if not odom_received:
+                time.sleep(0.05)
+                continue
+            dx, dy = float(target[0] - x), float(target[1] - y)
+            distance = math.hypot(dx, dy)
+            yaw_error = math.atan2(math.sin(float(target[2] - yaw)),
+                                   math.cos(float(target[2] - yaw)))
+            if distance <= position_tolerance and abs(yaw_error) <= yaw_tolerance:
+                self.stop()
+                return True
+            # Commands are short and repeatedly recomputed from odometry. A
+            # OneRING move_back is a semantic reverse step: preserve heading
+            # and drive with negative x velocity instead of turning 180 deg.
+            msg = Twist()
+            if reverse and distance > position_tolerance:
+                msg.linear.x = -max(0.08, min(0.30, 1.0 * distance))
+                # Keep the commanded heading stable while reversing.
+                msg.angular.z = max(-0.20, min(0.20, 0.8 * yaw_error))
+            elif distance > position_tolerance:
+                heading = math.atan2(dy, dx)
+                heading_error = math.atan2(math.sin(heading - yaw),
+                                          math.cos(heading - yaw))
+                if abs(heading_error) > 0.10:
+                    msg.angular.z = max(-0.50, min(0.50, 1.2 * heading_error))
+                else:
+                    c, s = math.cos(yaw), math.sin(yaw)
+                    forward = c * dx + s * dy
+                    lateral = -s * dx + c * dy
+                    msg.linear.x = max(-0.30, min(0.30, 1.0 * forward))
+                    msg.linear.y = max(-0.20, min(0.20, 1.0 * lateral))
+            else:
+                msg.angular.z = max(-0.50, min(0.50, 1.2 * yaw_error))
+            self._pub.publish(msg)
+            time.sleep(0.05)
+        self.stop()
+        return False
     def close(self) -> None:
         self.stop(); self._executor.shutdown(); self._node.destroy_node()

@@ -65,7 +65,8 @@ class OnlineNavigator:
         self.config, self.timeout_s = config or OnlineNavigationConfig(), float(timeout_s)
         self.tracker = TrajectoryTracker(TrajectoryTrackingConfig(waypoint_tolerance_m=self.config.waypoint_tolerance_m, lookahead_distance_m=self.config.lookahead_distance_m, max_command_distance_m=self.config.max_command_distance_m, target_filter_alpha=self.config.target_filter_alpha, smoothing_window=self.config.smoothing_window, replan_interval_steps=self.config.replan_interval_steps))
 
-    def navigate(self, target: str, *, instruction: str | None = None) -> dict[str, Any]:
+    def navigate(self, target: str, *, instruction: str | None = None,
+                 interaction_handler: Any = None) -> dict[str, Any]:
         instruction = instruction or f"Navigate to the {target}."; updates = deque(maxlen=self.config.max_result_history); events = deque(maxlen=self.config.max_result_history); sources = {"semantic_map": 0, "onering": 0}; planners: dict[str, int] = {}; rejected = 0
         try:
             self.embodiment.ensure_ready(); prepare = getattr(self.embodiment, "prepare_navigation", None)
@@ -202,7 +203,26 @@ class OnlineNavigator:
                 planners[name] = planners.get(name, 0) + 1; point, detail = self.tracker.next_waypoint(observation); events.append({"planner": name, "tracking": detail})
                 if point is None: return self._result(False, "planner_empty_trajectory", step, sources, planners, updates, events, None, rejected)
                 result = self.embodiment.execute_local_waypoint(point, observation, control_steps=self.config.control_steps)
-                if not result.get("success", True): return self._result(False, str(result.get("error", "waypoint_failed")), step, sources, planners, updates, events, None, rejected)
+                if not result.get("success", True):
+                    # A simulator/robot adapter may classify a failed local
+                    # motion as an interaction blockage. Keep the default
+                    # behavior unchanged; only an explicitly supplied handler
+                    # may mutate the scene and request recovery.
+                    blockage = {"reason": str(result.get("error", "waypoint_failed")),
+                                "step": step, "observation": observation,
+                                "target": target, "motion": result}
+                    if callable(interaction_handler):
+                        try:
+                            recovery = interaction_handler(blockage)
+                        except Exception as exc:
+                            recovery = {"handled": False, "error": f"{type(exc).__name__}: {exc}"}
+                        events.append({"policy": "interaction_recovery", **dict(recovery or {})})
+                        if isinstance(recovery, dict) and recovery.get("handled"):
+                            observation = self.embodiment.observe_rgbd()
+                            ring_failures = 0
+                            ring_ready = False
+                            continue
+                    return self._result(False, str(result.get("error", "waypoint_failed")), step, sources, planners, updates, events, None, rejected)
                 observation = self.embodiment.observe_rgbd()
             return self._result(False, "max_steps", self.config.max_steps, sources, planners, updates, events, None, rejected)
         finally: self.mapper.close()

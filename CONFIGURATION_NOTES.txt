@@ -1,0 +1,55 @@
+#!/bin/bash
+# 配置说明文件
+
+cat << 'EOF'
+════════════════════════════════════════════════════════════════════════
+  Vector OS Nano Benchmark 配置说明
+════════════════════════════════════════════════════════════════════════
+
+重要修正：
+----------
+1. Conda 环境名称：ring（不是 onering）
+2. MolmoSpaces 默认端口：8766（如果被占用可修改）
+3. 输出目录：/media/fishyu/fish-14tb-12/benchmark_outputs/
+4. MolmoSpaces 下载缓存：/media/fishyu/fish-14tb-12/benchmark_cache/molmo-spaces-resources/
+
+端口自定义：
+----------
+如果端口 8766 仍被占用，可以这样修改：
+
+export MOLMOSPACES_PORT=9000
+bash scripts/run_benchmark_quick_test.sh
+
+或在运行前修改环境变量：
+
+MOLMOSPACES_PORT=9000 bash scripts/run_benchmark_quick_test.sh
+
+检查端口占用：
+----------
+netstat -tuln | grep 7801   # OneRING
+netstat -tuln | grep 8766   # MolmoSpaces
+
+如果需要停止占用端口的进程：
+sudo lsof -ti:8766 | xargs kill -9
+
+运行步骤：
+----------
+1. 检查环境：
+   bash scripts/check_prerequisites.sh
+
+2. 快速测试：
+   bash scripts/run_benchmark_quick_test.sh
+
+3. 完整评测：
+   bash scripts/run_benchmark_full.sh
+
+结果位置：
+----------
+/media/fishyu/fish-14tb-12/benchmark_outputs/vector_policy_<timestamp>/
+└── logs/
+    ├── onering.log
+    ├── molmospaces.log
+    └── benchmark.log
+
+════════════════════════════════════════════════════════════════════════
+EOF

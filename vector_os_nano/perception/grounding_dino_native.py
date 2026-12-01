@@ -67,6 +67,10 @@ class NativeGroundingDinoDetector:
     def _ensure_loaded(self) -> None:
         if self._model is not None:
             return
+        # All model artifacts are local; inherited SOCKS proxies (for example
+        # 127.0.0.1:7890) are unsupported by some HF/http clients.
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+            os.environ.pop(key, None)
         for path, label in (
             (self.repository, "repository"),
             (self.checkpoint, "checkpoint"),
@@ -75,11 +79,14 @@ class NativeGroundingDinoDetector:
             if not path.exists():
                 raise FileNotFoundError(f"GroundingDINO {label} not found: {path}")
 
-        # Prefer the installed package because it carries the compiled ``_C``
-        # extension. Fall back to the source tree only in development installs.
+        # Prefer the explicitly configured local checkout.  The benchmark runs
+        # in a separate conda environment and may have another/incomplete
+        # groundingdino package installed; using that package silently causes
+        # imports such as ``supervision`` to fail or selects the wrong config.
         repo_text = str(self.repository)
-        if importlib.util.find_spec("groundingdino") is None and repo_text not in sys.path:
-            sys.path.insert(0, repo_text)
+        if repo_text in sys.path:
+            sys.path.remove(repo_text)
+        sys.path.insert(0, repo_text)
         try:
             import torch
             import groundingdino.datasets.transforms as transforms
